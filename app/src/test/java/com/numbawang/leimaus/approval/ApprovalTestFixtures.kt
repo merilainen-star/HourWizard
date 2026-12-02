@@ -3,6 +3,7 @@ package com.numbawang.leimaus.approval
 import com.squareup.moshi.Moshi
 
 internal val approvalJson = Moshi.Builder().build().adapter(Any::class.java).serializeNulls()
+internal fun completeReview(month: String) = WorkdayReview(month, 202, 20, emptyList())
 
 internal fun periodJson(
     id: Int = 101, month: String = "2026-08", approved: Boolean = false,

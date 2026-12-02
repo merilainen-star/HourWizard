@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.numbawang.leimaus.data.network.ManualShift
+import com.numbawang.leimaus.approval.ApprovalCalendar
+import com.numbawang.leimaus.approval.WorkdayReview
 import com.numbawang.leimaus.ui.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -18,11 +20,12 @@ import java.util.Locale
 import java.util.TimeZone
 
 @Composable
-fun ManualShiftDialog(viewModel: MainViewModel, onDismiss: () -> Unit) {
+fun ManualShiftDialog(viewModel: MainViewModel, initialDay: Long? = null, review: WorkdayReview? = null,
+                      onSaved: () -> Unit = {}, onDismiss: () -> Unit) {
     val settings by viewModel.settings.collectAsState()
     val loading by viewModel.isLoading.collectAsState()
-    var date by rememberSaveable { mutableStateOf(
-        SimpleDateFormat("dd.MM.yyyy", Locale.ROOT).apply {
+    var date by rememberSaveable(initialDay) { mutableStateOf(
+        initialDay?.let(ApprovalCalendar::dateLabel) ?: SimpleDateFormat("dd.MM.yyyy", Locale.ROOT).apply {
             timeZone = TimeZone.getTimeZone("Europe/Helsinki")
         }.format(Calendar.getInstance(TimeZone.getTimeZone("Europe/Helsinki")).apply {
             add(Calendar.DAY_OF_MONTH, -1)
@@ -43,7 +46,7 @@ fun ManualShiftDialog(viewModel: MainViewModel, onDismiss: () -> Unit) {
                 Text(if (settings.isDemoMode) "Demotila: vuoro tallennetaan vain tähän sovellukseen."
                     else "Kirjaa toteutunut työvuoro Tuntivelhoon. Käytössä ovat oma oletustyöpisteesi ja työn laatu. Ajat ovat Suomen aikaa.")
                 OutlinedTextField(date, { date = it; error = null }, label = { Text("Päivä (pp.kk.vvvv)") },
-                    singleLine = true, enabled = !loading, modifier = Modifier.fillMaxWidth())
+                    singleLine = true, readOnly = initialDay != null, enabled = !loading, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(start, { start = it; error = null }, label = { Text("Alku (tt:mm)") },
                         singleLine = true, enabled = !loading, modifier = Modifier.weight(1f))
@@ -70,8 +73,11 @@ fun ManualShiftDialog(viewModel: MainViewModel, onDismiss: () -> Unit) {
             Button(enabled = !loading && validation.isSuccess, onClick = {
                 error = null
                 validation.getOrNull()?.let { shift ->
-                    viewModel.addManualShift(shift) { result ->
-                        if (result.isError) error = result.text else onDismiss()
+                    viewModel.addManualShift(shift, review) { result ->
+                        if (result.isError) error = result.text else {
+                            onDismiss()
+                            onSaved()
+                        }
                     }
                 }
             }) { Text(if (loading) "Tallennetaan…" else "Tallenna työvuoro") }

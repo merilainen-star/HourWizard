@@ -10,26 +10,36 @@ data class ApprovalUiState(
     val month: String = "", val periods: List<ApprovalPeriod> = emptyList(),
     val selected: ApprovalPeriod? = null, val busy: Boolean = false,
     val error: String? = null, val requiresRefresh: Boolean = false,
+    val review: WorkdayReview? = null, val reviewError: String? = null,
+    val currentMonthOnly: Boolean = false,
 )
 
 /** Main-thread controller. Busy is set before launching so rapid taps cannot queue writes. */
 class ApprovalController(private val gateway: ApprovalGateway, private val scope: CoroutineScope,
+    private val checkWorkdays: suspend (String) -> WorkdayReview,
     private val onApproved: () -> Unit = {}) {
     private val mutable = MutableStateFlow(ApprovalUiState())
     val state = mutable.asStateFlow()
 
-    fun open(month: String = ApprovalCalendar.previousMonth()) {
+    fun open(month: String = ApprovalCalendar.previousMonth(), selectedId: Int? = null) {
         if (mutable.value.busy) return
-        mutable.value = ApprovalUiState(month = month, busy = true)
+        val current = month == ApprovalCalendar.currentMonth()
+        mutable.value = ApprovalUiState(month = month, busy = true, currentMonthOnly = current)
         scope.launch {
             try {
-                val periods = gateway.load(month)
-                val period = periods.firstOrNull { !it.approved } ?: periods.firstOrNull()
-                val fresh = period?.let { gateway.refresh(it) }
-                mutable.value = ApprovalUiState(month, periods, fresh)
+                val periods = if (current) emptyList() else gateway.load(month)
+                val period = periods.find { it.id == selectedId } ?: periods.firstOrNull { !it.approved } ?: periods.firstOrNull()
+                mutable.value = mutable.value.copy(periods = periods, selected = period)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) {
-                mutable.value = mutable.value.copy(busy = false, error = e.message ?: "Tietojen haku epäonnistui.")
+                mutable.value = mutable.value.copy(error = e.message ?: "Tietojen haku epäonnistui.")
+            }
+            try {
+                val review = checkWorkdays(month)
+                mutable.value = mutable.value.copy(busy = false, review = review)
+            } catch (e: CancellationException) { throw e
+            } catch (e: Exception) {
+                mutable.value = mutable.value.copy(busy = false, reviewError = e.message ?: "Haku epäonnistui.")
             }
         }
     }
@@ -51,7 +61,7 @@ class ApprovalController(private val gateway: ApprovalGateway, private val scope
 
     fun refresh() {
         val s = mutable.value
-        if (s.selected != null) select(s.selected.id) else open(s.month)
+        open(s.month, s.selected?.id)
     }
 
     fun approve() {

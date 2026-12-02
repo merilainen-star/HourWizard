@@ -41,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -315,6 +316,7 @@ class MainActivity : ComponentActivity() {
                             )
                             4 -> {
                                 val approvalState by viewModel.approval.state.collectAsState()
+                                var shiftDay by androidx.compose.runtime.saveable.rememberSaveable(approvalState.month) { mutableStateOf<Long?>(null) }
                                 androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                                     if (approvalState.month.isBlank()) {
                                         viewModel.approval.open(savedInstanceState?.getString("approval_month")
@@ -322,7 +324,13 @@ class MainActivity : ComponentActivity() {
                                     } else viewModel.approval.refresh()
                                 }
                                 com.numbawang.leimaus.ui.screens.ApprovalScreen(approvalState,
-                                    viewModel.approval::refresh, viewModel.approval::select, viewModel.approval::approve)
+                                    viewModel.approval::refresh, viewModel.approval::select, viewModel.approval::approve,
+                                    onMonth = { viewModel.approval.open(it) }, onAddShift = { shiftDay = it })
+                                val review = approvalState.review
+                                if (shiftDay != null && review != null && review.missing.any { it.day == shiftDay && it.canAddShift }) {
+                                    com.numbawang.leimaus.ui.components.ManualShiftDialog(viewModel, shiftDay, review,
+                                        onSaved = viewModel.approval::refresh, onDismiss = { shiftDay = null })
+                                }
                             }
                         }
 

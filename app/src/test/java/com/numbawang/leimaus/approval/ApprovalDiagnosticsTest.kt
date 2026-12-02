@@ -27,7 +27,7 @@ class ApprovalDiagnosticsTest {
         assertEquals(ApprovalEntryState.Pending, entry.state.value)
         assertTrue(entry.diagnostic.value.report.contains("incomplete_totals=1"))
         assertFalse(period.canApprove)
-        val review = ApprovalController(gateway, this)
+        val review = ApprovalController(gateway, this, ::completeReview)
         review.open("2026-08"); runCurrent()
         review.approve(); runCurrent()
         assertFalse(review.state.value.selected!!.approved)
@@ -35,10 +35,13 @@ class ApprovalDiagnosticsTest {
 
     @Test fun `report explains filtering without exposing identities or amounts`() = runTest {
         val privatePeriod = periodJson(id = 987654) + mapOf("jakso" to "user@example.com", "henkiloid" to 876543)
-        val repo = ApprovalRepository({ _, mutation ->
+        val transport: ApprovalTransport = { payload, mutation ->
             assertFalse(mutation)
-            envelope("tyovuorot", mapOf("jaksot" to listOf(privatePeriod, periodJson(type = 1), periodJson(month = "2026-09"))))
-        }, { "2026-08" })
+            if (payload.contains("kellokorttiTyovuorot")) {
+                envelope("tyovuorot", mapOf("jaksot" to listOf(privatePeriod, periodJson(type = 1), periodJson(month = "2026-09"))))
+            } else envelope("jaksoById", privatePeriod)
+        }
+        val repo = ApprovalRepository({ transport }, { "2026-08" })
         val entry = ApprovalEntryController(repo, this)
         entry.refresh("2026-08"); runCurrent()
         val report = entry.diagnostic.value.report
@@ -51,7 +54,7 @@ class ApprovalDiagnosticsTest {
 
     @Test fun `empty list and malformed responses have visible diagnostic reasons`() = runTest {
         for (body in listOf(envelope("tyovuorot", mapOf("jaksot" to emptyList<Any>())), "not json")) {
-            val repo = ApprovalRepository({ _, _ -> body }, { "2026-08" })
+            val repo = ApprovalRepository({ { _, _ -> body } }, { "2026-08" })
             val entry = ApprovalEntryController(repo, this)
             entry.refresh("2026-08"); runCurrent()
             assertTrue(entry.diagnostic.value.needsAttention)
@@ -63,7 +66,7 @@ class ApprovalDiagnosticsTest {
 
     @Test fun `GraphQL errors produce safe useful codes instead of raw server text`() = runTest {
         val body = """[{"errors":[{"message":"Cannot query field \"jaksoEnabled\" on type Test. user@example.com Bearer dummy_secret"}]}]"""
-        val repo = ApprovalRepository({ _, _ -> body }, { "2026-08" })
+        val repo = ApprovalRepository({ { _, _ -> body } }, { "2026-08" })
         val entry = ApprovalEntryController(repo, this)
         entry.refresh("2026-08"); runCurrent()
         assertTrue(entry.diagnostic.value.report.contains("GRAPHQL_FIELD_jaksoEnabled"))

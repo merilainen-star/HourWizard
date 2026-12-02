@@ -9,29 +9,34 @@ class ApprovalRepositoryTest {
     private class Server {
         val requests = mutableListOf<Pair<String, Boolean>>()
         var read = periodJson()
-        var mutationResponse = envelope("hyvaksyJakso", mapOf("jakso" to periodJson(approved = true), "errors" to null))
+        var mutationResponse = approvalJson.toJson(mapOf("data" to mapOf("hyvaksyJakso" to
+            mapOf("jakso" to periodJson(approved = true), "errors" to null))))
         var mutationFailure: Exception? = null
-        val repository = ApprovalRepository({ payload, mutation ->
+        val transport: ApprovalTransport = { payload, mutation ->
             requests += payload to mutation
             if (mutation) {
                 mutationFailure?.let { throw it }
                 mutationResponse
             } else if (payload.contains("kellokorttiTyovuorot")) {
-                envelope("tyovuorot", mapOf("jaksot" to listOf(read,
+                val header = read - "kertyma" - "jaksotila" - "jaksohenkilo"
+                envelope("tyovuorot", mapOf("jaksot" to listOf(header,
                     periodJson(id = 102, month = "2026-09"), periodJson(id = 103, type = 1)), "errors" to null))
             } else envelope("jaksoById", read)
-        }, { "2026-08" })
+        }
+        val repository = ApprovalRepository({ transport }, { "2026-08" })
     }
 
     @Test fun `opening reads completed actual period and preserves summary scalars without writes`() = runTest {
         val server = Server()
         val periods = server.repository.load("2026-08")
         assertEquals(listOf(101), periods.map { it.id })
-        val fresh = server.repository.refresh(periods.single().id)
-        assertEquals(samplePeriod(), fresh)
+        assertEquals(samplePeriod(), periods.single())
+        assertEquals(2, server.requests.size)
         assertTrue(server.requests.none { it.second })
         val request = (approvalJson.fromJson(server.requests.first().first) as List<*>).single() as Map<*, *>
         assertTrue(request["query"].toString().contains("tyovuorot"))
+        assertFalse(request["query"].toString().contains("kertyma"))
+        assertFalse(request["query"].toString().contains("jaksotila"))
         val variables = request["variables"] as Map<*, *>
         assertEquals(ApprovalCalendar.monthRange("2026-08").first, (variables["from"] as Number).toLong())
     }
@@ -41,7 +46,7 @@ class ApprovalRepositoryTest {
         val result = server.repository.approve(samplePeriod(), "2026-08")
         assertTrue(result.approved)
         assertEquals(listOf(false, true), server.requests.map { it.second })
-        val request = (approvalJson.fromJson(server.requests.last().first) as List<*>).single() as Map<*, *>
+        val request = approvalJson.fromJson(server.requests.last().first) as Map<*, *>
         val variables = request["variables"] as Map<*, *>
         assertEquals(true, variables["value"])
         assertEquals(101, (variables["jaksoid"] as Number).toInt())

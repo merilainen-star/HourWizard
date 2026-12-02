@@ -1,5 +1,7 @@
 package com.numbawang.leimaus.data.network
 
+import com.squareup.moshi.Moshi
+
 object GraphQLQueries {
     const val MANUAL_SHIFT_CONTEXT = """
         query manualShiftContext {
@@ -106,22 +108,12 @@ object GraphQLQueries {
     """
 
     fun buildLoginPayload(username: String, passwordText: String): String {
-        val cleanUser = username.replace("\\", "\\\\").replace("\"", "\\\"")
-        val cleanPass = passwordText.replace("\\", "\\\\").replace("\"", "\\\"")
-        return """
-            [
-              {
-                "query": "mutation login(${'$'}kayttajatunnus: String!, ${'$'}salasana: String!, ${'$'}subuser: Boolean, ${'$'}kieliid: Int) { login(kayttajatunnus: ${'$'}kayttajatunnus, salasana: ${'$'}salasana, subuser: ${'$'}subuser, kieliid: ${'$'}kieliid) { henkiloid success nimi token errors { message } } }",
-                "variables": {
-                  "kayttajatunnus": "$cleanUser",
-                  "salasana": "$cleanPass",
-                  "subuser": false,
-                  "kieliid": 1
-                }
-              }
-            ]
-        """.trimIndent()
+        return loginJson.toJson(mapOf("operationName" to "login", "query" to LOGIN_MUTATION,
+            "variables" to mapOf("kayttajatunnus" to username, "salasana" to passwordText,
+                "subuser" to false, "kieliid" to 1)))
     }
+
+    private val loginJson = Moshi.Builder().build().adapter(Any::class.java)
 
     fun buildKellokorttiDefaultsPayload(): String {
         return """

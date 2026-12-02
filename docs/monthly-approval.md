@@ -34,6 +34,24 @@ tulee ensin päivittää palvelimen tila. Jo hyväksyttyyn jaksoon ei lähetetä
 kirjoitusta. Esihenkilön valmistelu- ja siirtotoiminnot eivät kuulu näkymään.
 Demotilassa oikean palvelun hyväksyntätoiminto on estetty.
 
+## Puuttuvat päivämerkinnät
+
+Etusivulta voi avata arkipäivien tarkistuksen myös hyväksynnän jälkeen. Viime kuulta
+tarkistetaan koko kalenterikuukausi, tältä kuulta eiliseen asti Suomen aikaa.
+Tarkistus huomioi maanantain–perjantain, Suomen pyhät, joulu- ja juhannusaaton
+sekä Tuntivelhon arki- ja juhlapyhiksi merkitsemät päivät.
+
+Yksikin oma leimaus, luettu tai toteutunut vuoro tai päivälle osuva poissaolo riittää.
+Poissaolon lajia ei tarvitse valita puhelimessa. Tarkistus käyttää palvelimen tietoja.
+Jos tietolähteen haku epäonnistuu, näkymä kertoo tarkistuksen epäonnistuneen.
+Puuttuvat päivät näytetään päivämäärinä. Jakson voi hyväksyä erillisellä vahvistuksella,
+jos tyhjät päivät ovat tarkoituksellisia.
+
+**Lisää vuoro** avaa unohtuneen työvuoron lomakkeen valitulle päivälle omilla
+oletusajoilla ja tauolla. **Tallenna työvuoro** tarkistaa uudelleen päivän ja
+kirjausoikeuden ennen jälkikirjausta. Onnistunut tallennus päivittää tarkistuksen.
+Hyväksytyn tai lukitun jakson päivät voi tarkistaa **Avaa Tuntivelho** -linkistä.
+
 ## Puuttuvan painikkeen selvittäminen
 
 Asetusten **Tuntien hyväksynnän vianmääritys** näyttää, epäonnistuiko haku,
@@ -48,8 +66,8 @@ hyväksymätön mutta yhteenvedosta puuttuu kenttä, etusivun tarkistusnäkymän
 avata. Varsinainen Hyväksy-painike pysyy pois käytöstä, kunnes kaikki kirjoitukseen
 tarvittavat tiedot on saatu. Ilmoituksen kellonaika 14.00 ei rajoita näkymän avaamista.
 
-Jaksolistan yhteenveto voi olla puutteellinen, vaikka yksittäisen jakson haku
-palauttaa kaikki neljä arvoa. Tarkempi haku välittää listalta saadun henkilötunnisteen.
+Sovellus hakee ensin jaksojen perustiedot. Se lukee hyväksyntätilan ja yhteenvedon
+erikseen jokaiselta kohdekuukauden toteumajaksolta. Tarkempi haku välittää listalta saadun henkilötunnisteen.
 Tunniste luetaan joko `jaksohenkilo.henkiloid`-kentästä tai ylätason `henkiloid`-kentästä;
 ristiriitaiset tunnisteet ja henkilön vaihtuminen estävät hyväksynnän. Hyväksyntänäkymä
 kertoo erikseen, puuttuuko henkilö, hyväksyntätila vai jokin nimetty yhteenvetoarvo.
@@ -57,12 +75,20 @@ Sen kopioitava raportti kuvaa juuri tarkemman haun puutteita ilman tuntimääri�
 
 ## Rajapinnan lähde
 
-Kirjautuminen sekä GraphQL-array-kuljetus käyttävät nykyistä TimecardRepositorya
-ja TUNTIVELHO_API.md:n päätepisteitä. Jaksohaku ja hyväksyntä perustuvat
-10.9.2026 luettuun julkiseen Finago Mobiili -sovellukseen:
+Finago Mobiilin julkinen selainversio tarkistettiin 2.12.2026. Se käyttää
+`/mobiili/backend/public/graphql`-osoitetta. Vanha `/tvv-mobile/`-rajapinta palautti
+HTTP 404:n. Mobiilirajapinta vastasi tyhjillä tunnuksilla tehtyyn kirjautumispyyntöön
+HTTP 200:lla ja hylkäsi tunnukset. Ilman istuntoa tehty jaksohaku palautti HTTP 401:n.
+
+Android lähettää kirjautumisen palauttaman tunnisteen sellaisenaan
+`Authorization`-otsakkeessa. Hyväksyntähaun kirjautuminen ja sitä seuraavat
+pyynnöt käyttävät samoja istuntoevästeitä. Samanaikainen saldohaku saa oman istuntonsa.
+Lukupyynnöt lähetetään JSON-taulukkona, kirjautuminen ja hyväksyntä JSON-objektina.
+Vianmäärityksen `stage` kertoo, epäonnistuiko kirjautuminen (`login`),
+jaksolista (`period_list`) vai jakson tarkempi haku (`period_detail`).
 
 - https://app.tuntivelho.com/mobiili/
-- https://app.tuntivelho.com/mobiili/static/js/main.9577daff7ecc85670913.js
+- https://app.tuntivelho.com/mobiili/static/js/main.36cb9c4e8af14bea7e0e.js
 - `kellokorttiTyovuorot` / `tyovuorot(from, to, skipRealtimeInterval: false)`
 - `jaksoById(jaksoid, henkiloid)` ja `hyvaksyJakso(jaksoid, value: true)`
 - `JaksoFields` sekä `KertymaFields`: yhteenvedon skalaarit renderöidään

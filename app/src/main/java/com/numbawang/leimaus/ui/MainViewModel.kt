@@ -45,10 +45,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepository = UserPreferencesRepository(application)
     private val db = AppDatabase.getInstance(application)
     private val repository = TimecardRepository(prefsRepository, db.stampDao())
-    private val approvalRepository = com.numbawang.leimaus.approval.ApprovalRepository(repository::approvalRequest)
+    private val approvalRepository = com.numbawang.leimaus.approval.ApprovalRepository(repository::openApprovalSession)
     val approvalEntry = com.numbawang.leimaus.approval.ApprovalEntryController(approvalRepository, viewModelScope)
     val approval = com.numbawang.leimaus.approval.ApprovalController(
-        approvalRepository, viewModelScope, onApproved = { approvalEntry.refresh() })
+        approvalRepository, viewModelScope, approvalRepository::checkWorkdays, onApproved = { approvalEntry.refresh() })
     private val achievementRepository = AchievementRepository(db.achievementDao())
     private val alarmScheduler = AlarmScheduler(application)
     private val notificationHelper = NotificationHelper(application)
@@ -529,12 +529,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addManualShift(shift: com.numbawang.leimaus.data.network.ManualShift,
+                       review: com.numbawang.leimaus.approval.WorkdayReview? = null,
                        onResult: (UiMessage) -> Unit) {
         if (_isLoading.value) return
         _isLoading.value = true
         viewModelScope.launch {
             try {
-                val result = repository.addManualShift(shift)
+                if (review != null) {
+                    val fresh = try {
+                        approvalRepository.checkWorkdays(review.month)
+                    } catch (e: CancellationException) { throw e
+                    } catch (e: Exception) {
+                        onResult(UiMessage("Päivän tarkistus epäonnistui. Vuoroa ei lähetetty.", true))
+                        return@launch
+                    }
+                    val day = shift.startSeconds - shift.startSeconds % 86_400
+                    if (fresh.employeeId != review.employeeId || fresh.missing.none { it.day == day && it.canAddShift }) {
+                        onResult(UiMessage("Päivä tai kirjausoikeus muuttui. Päivitä tiedot ennen vuoron lisäämistä.", true))
+                        return@launch
+                    }
+                }
+                val result = repository.addManualShift(shift, expectedEmployeeId = review?.employeeId)
                 val message = when (result) {
                     is StampResult.Success -> UiMessage(result.message, false)
                     is StampResult.Error -> UiMessage(result.errorMessage, true)

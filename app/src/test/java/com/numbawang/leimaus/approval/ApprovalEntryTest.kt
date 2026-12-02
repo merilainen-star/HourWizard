@@ -87,7 +87,7 @@ class ApprovalEntryTest {
     @Test fun `successful approval refreshes all periods and hides entry only after the last one`() = runTest {
         val gateway = Gateway().apply { periods = listOf(samplePeriod(), samplePeriod().copy(id = 102)) }
         val entry = ApprovalEntryController(gateway, this)
-        val approval = ApprovalController(gateway, this) { entry.refresh("2026-08") }
+        val approval = ApprovalController(gateway, this, ::completeReview) { entry.refresh("2026-08") }
         approval.open("2026-08"); runCurrent()
         approval.approve(); runCurrent()
         assertEquals(ApprovalEntryState.Pending, entry.state.value)

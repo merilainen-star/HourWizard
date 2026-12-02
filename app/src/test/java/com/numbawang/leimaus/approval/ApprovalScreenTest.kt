@@ -55,6 +55,24 @@ class ApprovalScreenTest {
         compose.onNodeWithText("Kopioi puuttuvien tietojen raportti").assertExists()
     }
 
+    @Test fun `missing workday opens dated shift form and approval needs confirmation`() {
+        val period = samplePeriod()
+        val day = period.start + 2 * 86_400L
+        val review = WorkdayReview("2026-08", 202, 20, listOf(MissingWorkday(day, true)))
+        var opened: Long? = null
+        var approvals = 0
+        compose.setContent { MaterialTheme {
+            ApprovalScreen(ApprovalUiState("2026-08", listOf(period), period, review = review),
+                {}, {}, { approvals++ }, onAddShift = { opened = it })
+        } }
+        compose.onNodeWithText("Lisää vuoro").performScrollTo().performClick()
+        assertEquals(day, opened)
+        compose.onNodeWithText("Hyväksy").performScrollTo().performClick()
+        assertEquals(0, approvals)
+        compose.onNodeWithText("Hyväksy silti").performClick()
+        assertEquals(1, approvals)
+    }
+
     @Test fun `one button stays visible while pending and disappears only for approved state`() {
         val state = mutableStateOf(ApprovalUiState("2026-08", listOf(samplePeriod()), samplePeriod()))
         var clicks = 0

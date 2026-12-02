@@ -8,10 +8,18 @@ import java.util.TimeZone
 
 /** Device-local reminder dates; API dates are wall-clock dates encoded in UTC. */
 object ApprovalCalendar {
+    fun today(now: Long = System.currentTimeMillis()): Long {
+        val zone = TimeZone.getTimeZone("Europe/Helsinki")
+        val wallSeconds = (now + zone.getOffset(now)) / 1000
+        return wallSeconds - wallSeconds % 86_400
+    }
+
+    fun currentMonth(now: Long = System.currentTimeMillis()): String =
+        SimpleDateFormat("yyyy-MM", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("Europe/Helsinki") }.format(Date(now))
+
     fun previousMonth(now: Long = System.currentTimeMillis()): String =
-        Calendar.getInstance().apply { timeInMillis = now; add(Calendar.MONTH, -1) }.let {
-            SimpleDateFormat("yyyy-MM", Locale.ROOT).format(it.time)
-        }
+        Calendar.getInstance(TimeZone.getTimeZone("Europe/Helsinki")).apply { timeInMillis = now; add(Calendar.MONTH, -1) }
+            .let { currentMonth(it.timeInMillis) }
 
     fun monthRange(month: String): LongRange {
         require(Regex("\\d{4}-(0[1-9]|1[0-2])").matches(month)) { "Virheellinen kuukausi" }

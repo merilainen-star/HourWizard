@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 const val DEFAULT_URL = "https://app.tuntivelho.com/mobiili/backend/public/graphql"
-const val FALLBACK_GRAPHQL_URL = "https://app.tuntivelho.com/tvv-mobile/backend/public/graphql"
+const val LEGACY_GRAPHQL_URL = "https://app.tuntivelho.com/tvv-mobile/backend/public/graphql"
 
 data class AppSettings(
     val username: String = "",
@@ -97,7 +97,8 @@ class UserPreferencesRepository(context: Context) {
         val minutes = prefs.getInt(KEY_WORKDAY_MINUTES, 30)
         val lunch = prefs.getInt(KEY_LUNCH_MINUTES, 30)
         var url = prefs.getString(KEY_SERVER_URL, DEFAULT_URL) ?: DEFAULT_URL
-        if (url.isBlank() || url == "https://www.tuntivelho.fi" || url == "https://app.tuntivelho.com/") {
+        if (url.isBlank() || url == "https://www.tuntivelho.fi" || url == "https://app.tuntivelho.com/" ||
+            url.trim().trimEnd('/') == LEGACY_GRAPHQL_URL) {
             url = DEFAULT_URL
         }
         val isDemo = prefs.getBoolean(KEY_IS_DEMO, username.isBlank())

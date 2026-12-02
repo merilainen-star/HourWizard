@@ -13,5 +13,9 @@ fun ApprovalEntryButton(state: ApprovalEntryState, onClick: () -> Unit) {
         OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
             Text("Hyväksy edellisen kuukauden tunnit")
         }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+            Text("Tarkista arkipäivien merkinnät")
+        }
     }
 }

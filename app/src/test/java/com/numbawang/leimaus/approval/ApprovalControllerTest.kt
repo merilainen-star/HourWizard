@@ -26,7 +26,7 @@ class ApprovalControllerTest {
 
     @Test fun `open select refresh never approve and double tap sends once`() = runTest {
         val gateway = Gateway()
-        val controller = ApprovalController(gateway, this)
+        val controller = ApprovalController(gateway, this, ::completeReview)
         controller.open("2026-08"); runCurrent()
         controller.select(101); runCurrent()
         controller.refresh(); runCurrent()
@@ -44,7 +44,7 @@ class ApprovalControllerTest {
 
     @Test fun `failure retains approval action but requires refresh before retry`() = runTest {
         val gateway = Gateway().apply { fail = true }
-        val controller = ApprovalController(gateway, this)
+        val controller = ApprovalController(gateway, this, ::completeReview)
         controller.open("2026-08"); runCurrent()
         controller.approve(); runCurrent()
         assertFalse(controller.state.value.selected!!.approved)
@@ -56,5 +56,22 @@ class ApprovalControllerTest {
         gateway.fail = false
         controller.approve(); runCurrent()
         assertTrue(controller.state.value.selected!!.approved)
+    }
+
+    @Test fun `approved month still checks days and current month only checks days`() = runTest {
+        val gateway = Gateway().apply { current = samplePeriod().copy(approved = true) }
+        val reads = mutableListOf<String>()
+        val controller = ApprovalController(gateway, this, { month -> reads += month; completeReview(month) })
+        val lastMonth = ApprovalCalendar.previousMonth()
+        val thisMonth = ApprovalCalendar.currentMonth()
+        controller.open(lastMonth); runCurrent()
+        assertTrue(controller.state.value.selected!!.approved)
+        assertEquals(lastMonth, controller.state.value.review?.month)
+        controller.open(thisMonth); runCurrent()
+        assertTrue(controller.state.value.currentMonthOnly)
+        assertNull(controller.state.value.selected)
+        controller.approve(); runCurrent()
+        assertEquals(listOf(lastMonth, thisMonth), reads)
+        assertEquals(0, gateway.writes)
     }
 }

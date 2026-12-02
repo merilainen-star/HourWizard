@@ -1,5 +1,10 @@
 # Tuntivelho API — Source of Truth
 
+**Android-päivitys 2.12.2026.** Alla kuvataan vanhan Python-asiakkaan toimintaa.
+Android käyttää Finago Mobiilin nykyistä istuntokäytäntöä ja lähettää tokenin
+sellaisenaan `Authorization`-otsakkeessa. Vanha `/tvv-mobile/`-osoite palauttaa
+404:n. [Hyväksynnän rajapinta ja todentaminen](docs/monthly-approval.md#rajapinnan-lähde).
+
 **Versio:** 2.0 (korjattu — johdettu suoraan `numbawang_api.py`-lähdekoodista)
 **Päivitetty:** 2026-07-30
 **Status:** Tuotanto-dokumentaatio. Kaikki tässä dokumentissa oleva GraphQL-sisältö on

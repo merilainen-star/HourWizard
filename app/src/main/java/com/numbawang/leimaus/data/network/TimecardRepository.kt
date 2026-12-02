@@ -1,19 +1,14 @@
 package com.numbawang.leimaus.data.network
 
 import android.util.Log
+import com.numbawang.leimaus.approval.ApprovalTransport
 import com.numbawang.leimaus.data.db.StampDao
 import com.numbawang.leimaus.data.db.StampEntity
-import com.numbawang.leimaus.data.preferences.DEFAULT_URL
-import com.numbawang.leimaus.data.preferences.FALLBACK_GRAPHQL_URL
 import com.numbawang.leimaus.data.preferences.UserPreferencesRepository
 import com.squareup.moshi.Moshi
-import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,8 +32,6 @@ class TimecardRepository(
 
     val rawApiResponse = kotlinx.coroutines.flow.MutableStateFlow<String>("Ei vielä hakuja tehty.")
 
-    private val cookieMap = java.util.concurrent.ConcurrentHashMap<String, MutableMap<String, Cookie>>()
-
     private val moshi: Moshi by lazy {
         Moshi.Builder()
             .add(KotlinJsonAdapterFactory())
@@ -47,110 +40,26 @@ class TimecardRepository(
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .cookieJar(object : CookieJar {
-                override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                    if (cookies.isNotEmpty()) {
-                        val map = cookieMap.getOrPut(url.host) { java.util.concurrent.ConcurrentHashMap() }
-                        for (cookie in cookies) {
-                            map[cookie.name] = cookie
-                        }
-                    }
-                }
-
-                override fun loadForRequest(url: HttpUrl): List<Cookie> {
-                    val map = cookieMap[url.host] ?: return emptyList()
-                    val now = System.currentTimeMillis()
-                    return map.values.filter { it.expiresAt > now }
-                }
-            })
+            .cookieJar(SessionCookies())
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
 
-    suspend fun login(username: String, passwordText: String, persistCredentials: Boolean = true): StampResult = withContext(Dispatchers.IO) {
+    suspend fun login(username: String, passwordText: String): StampResult = withContext(Dispatchers.IO) {
         val settings = prefsRepository.settings.value
+        if (settings.isDemoMode) return@withContext StampResult.Success("Kirjautuminen onnistui (Demotila).")
+        if (username.isBlank() || passwordText.isBlank()) return@withContext StampResult.Error("Syötä käyttäjätunnus ja salasana.")
 
-        if (settings.isDemoMode) {
-            return@withContext StampResult.Success(
-                message = "Kirjautuminen onnistui (Demotila).",
-                timestamp = System.currentTimeMillis()
-            )
+        try {
+            val session = TimecardSession.login(client, moshi, settings.serverUrl, username, passwordText)
+            prefsRepository.saveAuthToken(session.token)
+            prefsRepository.saveCredentials(username, passwordText)
+            StampResult.Success("Kirjautuminen Tuntivelhoon onnistui!")
+        } catch (e: Exception) {
+            StampResult.Error(e.localizedMessage ?: "Kirjautuminen epäonnistui.")
         }
-
-        if (username.isBlank() || passwordText.isBlank()) {
-            return@withContext StampResult.Error("Syötä käyttäjätunnus ja salasana.")
-        }
-
-        val baseClean = formatBaseUrl(settings.serverUrl)
-        val candidateUrls = buildCandidateUrls(baseClean)
-
-        var lastError = ""
-
-        for (targetUrl in candidateUrls) {
-            val payload = GraphQLQueries.buildLoginPayload(username, passwordText)
-            val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-
-            try {
-                val request = Request.Builder()
-                    .url(targetUrl)
-                    .post(payload.toRequestBody(jsonMediaType))
-                    .addHeaders()
-                    .build()
-
-                val response = client.newCall(request).execute()
-                val code = response.code
-                val responseBody = response.body?.string() ?: ""
-                response.close()
-
-                if (code in 200..303) {
-                    val gqlResp = parseGraphQLResponse(responseBody)
-                    val loginData = gqlResp?.data?.login
-
-                    if (loginData?.success == true) {
-                        // A background approval-status read must not restore an account that
-                        // the user changed while the request was in flight.
-                        if (!persistCredentials) {
-                            val current = prefsRepository.settings.value
-                            if (current.username != username || current.serverUrl != settings.serverUrl ||
-                                current.isDemoMode || prefsRepository.getPassword() != passwordText) {
-                                return@withContext StampResult.Error("Tili vaihtui. Päivitä tiedot.")
-                            }
-                        }
-                        val token = loginData.token ?: ""
-                        if (token.isNotBlank()) {
-                            prefsRepository.saveAuthToken(token)
-                        }
-                        if (persistCredentials) prefsRepository.saveCredentials(username, passwordText)
-
-                        return@withContext StampResult.Success(
-                            message = "Kirjautuminen Tuntivelhoon onnistui!",
-                            timestamp = System.currentTimeMillis()
-                        )
-                    } else {
-                        val errMsg = loginData?.errors?.joinToString("; ") { it.message }?.takeIf { it.isNotBlank() }
-                            ?: gqlResp?.errors?.joinToString("; ") { it.message }?.takeIf { it.isNotBlank() }
-                            ?: "Kirjautuminen epäonnistui: Käyttäjätunnus tai salasana on virheellinen."
-                        return@withContext StampResult.Error(errMsg)
-                    }
-                } else if (code == 404) {
-                    lastError = "Palvelin palautti koodin HTTP 404 osoitteessa $targetUrl"
-                    continue // Try next candidate URL only on 404
-                } else {
-                    return@withContext StampResult.Error("Kirjautuminen epäonnistui osoitteessa $targetUrl (HTTP $code).")
-                }
-            } catch (e: IOException) {
-                lastError = "Yhteysvirhe ($targetUrl): ${e.localizedMessage}"
-                continue // Try next candidate URL on connection error
-            } catch (e: Exception) {
-                return@withContext StampResult.Error("Virhe kirjautumisessa ($targetUrl): ${e.localizedMessage}")
-            }
-        }
-
-        return@withContext StampResult.Error(
-            if (lastError.isNotBlank()) lastError else "Kirjautuminen epäonnistui kaikissa päätepisteissä."
-        )
     }
 
     suspend fun testLogin(customServerUrl: String? = null): StampResult = withContext(Dispatchers.IO) {
@@ -169,43 +78,33 @@ class TimecardRepository(
 
     suspend fun clockIn(): StampResult = executePunch("in")
 
-    private var approvalEndpoint: String? = null
-
-    /** Approval writes are never retried or redirected after an uncertain network outcome. */
-    suspend fun approvalRequest(payload: String, mutation: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun openApprovalSession(): ApprovalTransport = withContext(Dispatchers.IO) {
         val settings = prefsRepository.settings.value
+        val password = prefsRepository.getPassword()
         check(!settings.isDemoMode) { "Tuntien hyväksyntä ei ole käytössä demotilassa." }
-        check(settings.username.isNotBlank() && prefsRepository.getPassword().isNotBlank()) {
-            "Syötä tunnukset asetuksissa."
-        }
-        if (!mutation) {
-            val result = login(settings.username, prefsRepository.getPassword(), persistCredentials = false)
-            check(result is StampResult.Success) { (result as StampResult.Error).errorMessage }
-        }
-        val token = prefsRepository.getAuthToken()
-        check(token.isNotBlank()) { "Kirjaudu uudelleen." }
-        val urls = if (mutation) listOf(checkNotNull(approvalEndpoint) { "Päivitä jakson tiedot." })
-            else buildCandidateUrls(formatBaseUrl(settings.serverUrl))
-        val approvalClient = client.newBuilder().retryOnConnectionFailure(false)
-            .followRedirects(false).followSslRedirects(false).build()
-        var lastError: IOException? = null
-        for ((index, url) in urls.withIndex()) {
-            try {
-                val request = Request.Builder().url(url).addHeaders(token)
-                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-                approvalClient.newCall(request).execute().use { response ->
-                    if (!mutation && response.code == 404 && index < urls.lastIndex) return@use
-                    check(response.isSuccessful) { "Palvelinvirhe HTTP ${response.code}. Päivitä tiedot." }
-                    val body = response.body?.string() ?: error("Palvelimen vastaus puuttuu.")
-                    if (!mutation) approvalEndpoint = url
-                    return@withContext body
+        check(settings.username.isNotBlank() && password.isNotBlank()) { "Syötä tunnukset asetuksissa." }
+
+        // A parallel balance refresh can also log in. Keep this login cookie with its own token.
+        val session = TimecardSession.login(client.forApprovalSession(), moshi, settings.serverUrl, settings.username, password)
+        val send: ApprovalTransport = { payload, mutation ->
+            withContext(Dispatchers.IO) {
+                val current = prefsRepository.settings.value
+                check(!current.isDemoMode && current.username == settings.username &&
+                    current.serverUrl == settings.serverUrl && prefsRepository.getPassword() == password) {
+                    "Tili vaihtui. Päivitä tiedot."
                 }
-            } catch (e: IOException) {
-                if (mutation) throw IOException("Hyväksynnän tulos jäi epäselväksi. Päivitä tiedot ennen uutta yritystä.", e)
-                lastError = e
+                try {
+                    session.post(payload).use { response ->
+                        check(response.isSuccessful) { "Palvelinvirhe HTTP ${response.code}. Päivitä tiedot." }
+                        response.body?.string() ?: error("Palvelimen vastaus puuttuu.")
+                    }
+                } catch (e: IOException) {
+                    if (mutation) throw IOException("Hyväksynnän tulos jäi epäselväksi. Päivitä tiedot ennen uutta yritystä.", e)
+                    throw e
+                }
             }
         }
-        throw IOException("Jakson haku epäonnistui. Tarkista verkkoyhteys.", lastError)
+        send
     }
 
     suspend fun clockOut(): StampResult = executePunch("out")
@@ -214,8 +113,9 @@ class TimecardRepository(
 
     suspend fun breakEnd(): StampResult = executePunch("break_end")
 
-    suspend fun addManualShift(shift: ManualShift): StampResult = withContext(Dispatchers.IO) {
+    suspend fun addManualShift(shift: ManualShift, expectedEmployeeId: Int? = null): StampResult = withContext(Dispatchers.IO) {
         val settings = prefsRepository.settings.value
+        if (expectedEmployeeId != null && settings.isDemoMode) return@withContext StampResult.Error("Tili vaihtui. Päivitä tiedot.")
         if (shift.endMillis > System.currentTimeMillis() || shift.endMillis <= shift.startMillis) {
             return@withContext StampResult.Error("Tarkista työvuoron ajat.")
         }
@@ -235,14 +135,14 @@ class TimecardRepository(
             val contextBody = moshi.adapter(Any::class.java).toJson(listOf(
                 mapOf("query" to GraphQLQueries.MANUAL_SHIFT_CONTEXT, "variables" to emptyMap<String, Any>())
             ))
-            for (url in buildCandidateUrls(formatBaseUrl(settings.serverUrl))) {
+            for (url in timecardUrls(settings.serverUrl)) {
                 // Resolve a working endpoint using a read, before sending the one write.
                 val (code, defaultsBody) = try {
                     executeGraphQLCall(url, token, contextBody)
                 } catch (_: IOException) { continue }
                 if (code == 404) continue
                 if (code !in 200..299) return@withContext StampResult.Error("Työvuoron tietojen haku epäonnistui (HTTP $code).")
-                val defaultsResult = parseGraphQLResponse(defaultsBody)
+                val defaultsResult = moshi.parseGraphQLResponse(defaultsBody)
                 if (!defaultsResult?.errors.isNullOrEmpty()) {
                     return@withContext StampResult.Error(manualShiftError(defaultsResult?.errors.orEmpty().map { it.message }))
                 }
@@ -255,6 +155,9 @@ class TimecardRepository(
             }
             if (selectedUrl == null || manualContext == null) {
                 return@withContext StampResult.Error("Työpisteen ja työn laadun haku epäonnistui. Työvuoroa ei tallennettu.")
+            }
+            if (expectedEmployeeId != null && manualContext.userProfile?.henkiloid != expectedEmployeeId) {
+                return@withContext StampResult.Error("Tili vaihtui. Päivitä tiedot.")
             }
             val body = try {
                 manualShiftPayload(shift, manualContext, moshi)
@@ -270,7 +173,7 @@ class TimecardRepository(
                 writeClient.newCall(request).execute().use { response ->
                     val responseBody = response.body?.string().orEmpty()
                     rawApiResponse.value = responseBody
-                    val result = parseGraphQLResponse(responseBody)
+                    val result = moshi.parseGraphQLResponse(responseBody)
                     manualShiftReviewMessage(result)?.let { reviewMessage ->
                         // Keep a durable guard even after the form closes or the app restarts.
                         // This is not a confirmed shift and must not add hours to the summary.
@@ -360,7 +263,7 @@ class TimecardRepository(
             return@withContext StampResult.Success(demoMsg, now)
         }
 
-        // Always log in first to establish PHP session cookies and fresh Bearer token (matching numbawang_api.py)
+        // Establish the login cookie and token before loading clock-card defaults.
         if (settings.username.isNotBlank() && password.isNotBlank()) {
             val loginResult = login(settings.username, password)
             if (loginResult is StampResult.Error) {
@@ -374,8 +277,7 @@ class TimecardRepository(
             return@withContext StampResult.Error("Autentikointitokeni puuttuu. Kirjaudu uudelleen.")
         }
 
-        val baseClean = formatBaseUrl(settings.serverUrl)
-        val candidateUrls = buildCandidateUrls(baseClean)
+        val candidateUrls = timecardUrls(settings.serverUrl)
 
         var lastError = ""
 
@@ -405,7 +307,7 @@ class TimecardRepository(
                 }
 
                 if (code in 200..303) {
-                    val gqlResp = parseGraphQLResponse(responseBody)
+                    val gqlResp = moshi.parseGraphQLResponse(responseBody)
                     val leimaPayload = gqlResp?.data?.leimaTallenna
 
                     val leimaErrors = leimaPayload?.errors
@@ -547,7 +449,7 @@ class TimecardRepository(
         }
 
         val token = prefsRepository.getAuthToken()
-        val candidateUrls = buildCandidateUrls(settings.serverUrl)
+        val candidateUrls = timecardUrls(settings.serverUrl)
 
         var lastError = ""
 
@@ -595,7 +497,7 @@ class TimecardRepository(
             }
 
             if (code in 200..303) {
-                val gqlResp = parseGraphQLResponse(body)
+                val gqlResp = moshi.parseGraphQLResponse(body)
                 val kellokortti = gqlResp?.data?.kellokortti
 
                 val defaults = kellokortti?.selectiondefaults
@@ -655,7 +557,7 @@ class TimecardRepository(
             }
 
             if (code in 200..303) {
-                val gqlResp = parseGraphQLResponse(body)
+                val gqlResp = moshi.parseGraphQLResponse(body)
                 val defaults = gqlResp?.data?.kellokortti?.selectiondefaults
                 if (defaults?.talaatuid != null && defaults.tyopisteid != null) {
                     prefsRepository.saveSelectionDefaults(defaults.talaatuid, defaults.tyopisteid)
@@ -681,7 +583,7 @@ class TimecardRepository(
             }
 
             if (code in 200..303) {
-                val gqlResp = parseGraphQLResponse(body)
+                val gqlResp = moshi.parseGraphQLResponse(body)
                 gqlResp?.data?.kellokortti?.tase?.tase
             } else {
                 null
@@ -690,32 +592,6 @@ class TimecardRepository(
             Log.e("Numbawang", "Error fetching balance: ${e.localizedMessage}")
             null
         }
-    }
-
-    private fun parseGraphQLResponse(jsonString: String): GraphQLResponse? {
-        return try {
-            val trimmed = jsonString.trim()
-            if (trimmed.startsWith("[")) {
-                val listType = Types.newParameterizedType(List::class.java, GraphQLResponse::class.java)
-                val list = moshi.adapter<List<GraphQLResponse>>(listType).fromJson(trimmed)
-                list?.firstOrNull()
-            } else {
-                moshi.adapter(GraphQLResponse::class.java).fromJson(trimmed)
-            }
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun Request.Builder.addHeaders(token: String = ""): Request.Builder {
-        header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-        header("Content-Type", "application/json")
-        header("Accept", "application/json")
-        header("Origin", "https://app.tuntivelho.com")
-        if (token.isNotBlank()) {
-            header("Authorization", "Bearer $token")
-        }
-        return this
     }
 
     private suspend fun recordLog(
@@ -739,32 +615,6 @@ class TimecardRepository(
                 rawDetails = detailsToSave
             )
         )
-    }
-
-    private fun formatBaseUrl(url: String): String {
-        var clean = url.trim()
-        if (clean.isEmpty() || clean == "https://www.tuntivelho.fi" || clean == "https://app.tuntivelho.com/") {
-            return DEFAULT_URL
-        }
-        if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-            clean = "https://$clean"
-        }
-        while (clean.endsWith("/")) {
-            clean = clean.dropLast(1)
-        }
-        return clean
-    }
-
-    private fun buildCandidateUrls(baseClean: String): List<String> {
-        val list = mutableListOf<String>()
-
-        if (baseClean.contains("graphql") && baseClean != DEFAULT_URL && baseClean != FALLBACK_GRAPHQL_URL) {
-            list.add(baseClean)
-        }
-        list.add(DEFAULT_URL)
-        list.add(FALLBACK_GRAPHQL_URL)
-
-        return list.distinct()
     }
 
     companion object {
